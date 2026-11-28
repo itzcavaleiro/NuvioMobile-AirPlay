@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.isIos
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
@@ -381,6 +382,7 @@ private fun activeFilterChips(filters: SmartStreamFilters, labels: SmartLabels):
         add(SmartFilterChip(labels.underSize(gb)) { updateFilters { it.copy(maxSizeGb = null) } })
     }
     if (filters.instantOnly) add(SmartFilterChip(labels.instantOnly) { updateFilters { it.copy(instantOnly = false) } })
+    if (filters.airPlayOnly) add(SmartFilterChip(labels.airPlayOnly) { updateFilters { it.copy(airPlayOnly = false) } })
     if (!filters.hideLowQuality) {
         add(SmartFilterChip(labels.showingLowQuality) { updateFilters { it.copy(hideLowQuality = true) } })
     }
@@ -762,6 +764,15 @@ private fun SmartFilterSections(filters: SmartStreamFilters, labels: SmartLabels
             onCheckedChange = { checked -> updateFilters { it.copy(instantOnly = checked) } },
         )
         GroupDivider()
+        if (isIos) {
+            SwitchRow(
+                title = stringResource(Res.string.smart_streams_airplay_only),
+                subtitle = stringResource(Res.string.smart_streams_airplay_only_description),
+                checked = filters.airPlayOnly,
+                onCheckedChange = { checked -> updateFilters { it.copy(airPlayOnly = checked) } },
+            )
+            GroupDivider()
+        }
         SwitchRow(
             title = stringResource(Res.string.smart_streams_hide_low_quality),
             subtitle = stringResource(Res.string.smart_streams_hide_low_quality_description),

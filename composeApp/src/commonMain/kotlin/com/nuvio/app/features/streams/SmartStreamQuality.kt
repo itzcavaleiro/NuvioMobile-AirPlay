@@ -40,6 +40,9 @@ internal enum class SmartSource(val rank: Int, val label: String) {
 
 internal enum class SmartInstant { YES, NO, UNKNOWN }
 
+/** The file container, read from the file name or the URL. */
+internal enum class SmartContainer { MP4, HLS, MKV, OTHER }
+
 internal data class SmartStreamInfo(
     val resolution: SmartResolution?,
     val hdr: SmartHdr?,
@@ -50,7 +53,17 @@ internal data class SmartStreamInfo(
     val instant: SmartInstant,
     val isLowQuality: Boolean,
     val languages: SmartStreamLanguages = SmartStreamLanguages(emptySet(), multiAudio = false),
+    val container: SmartContainer? = null,
 ) {
+    /**
+     * An AirPlay TV can play it straight from the link: MP4/MOV or HLS, H.264 or HEVC video (or unknown,
+     * which in those containers almost always is one of them), and not only DTS/TrueHD audio.
+     */
+    val isAirPlayReady: Boolean
+        get() = (container == SmartContainer.MP4 || container == SmartContainer.HLS) &&
+            codec != SmartCodec.AV1 && codec != SmartCodec.OTHER &&
+            !(SmartAudio.DTS_TRUEHD in audio && SmartAudio.DOLBY_DIGITAL !in audio && SmartAudio.STEREO !in audio)
+
     fun summary(instantLabel: String?): String = listOfNotNull(
         resolution?.label,
         codec?.takeIf { it != SmartCodec.OTHER }?.label,
@@ -107,6 +120,7 @@ internal object SmartStreamQuality {
     private val notInstantMarkers = Regex("(⬇|⏳|${B}(download|uncached|not cached)$E)")
     private val sizePattern = Regex("(\\d+(?:[.,]\\d+)?)\\s?(tb|gb|gib|mb|mib)$E")
     private val separators = Regex("[._\\-\\[\\]()|/,:]+")
+    private val containerExtension = Regex("\\.(mp4|m4v|mov|m3u8|mkv|avi|webm|ts|wmv|flv)(?=$|[?#\\s])")
 
     private const val CACHE_LIMIT = 3000
     private val cache = LinkedHashMap<String, SmartStreamInfo>()
@@ -158,7 +172,27 @@ internal object SmartStreamQuality {
             instant = readInstant(stream, raw),
             isLowQuality = lowQuality.containsMatchIn(text) && !webdl.containsMatchIn(text) && !bluray.containsMatchIn(text),
             languages = SmartLanguageReader.read(raw, text, parsed?.languages.orEmpty()),
+            container = readContainer(stream),
         )
+    }
+
+    /** From the file name the add-on reports, else from the link's path. */
+    private fun readContainer(stream: StreamItem): SmartContainer? {
+        val names = listOfNotNull(
+            stream.behaviorHints.filename,
+            stream.clientResolve?.filename,
+            stream.url?.substringBefore('?')?.substringBefore('#'),
+        )
+        for (name in names) {
+            val extension = containerExtension.find(name.lowercase())?.groupValues?.get(1) ?: continue
+            return when (extension) {
+                "mp4", "m4v", "mov" -> SmartContainer.MP4
+                "m3u8" -> SmartContainer.HLS
+                "mkv" -> SmartContainer.MKV
+                else -> SmartContainer.OTHER
+            }
+        }
+        return null
     }
 
     private fun readResolution(text: String, parsed: String?): SmartResolution? {

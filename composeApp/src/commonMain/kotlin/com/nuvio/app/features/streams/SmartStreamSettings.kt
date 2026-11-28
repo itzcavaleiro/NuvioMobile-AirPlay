@@ -38,10 +38,13 @@ internal data class SmartStreamFilters(
     val maxSizeGb: Int? = null,
     val instantOnly: Boolean = false,
     val hideLowQuality: Boolean = true,
+    /** Only streams an AirPlay TV plays straight from the link (iOS). */
+    val airPlayOnly: Boolean = false,
 ) {
     val activeCount: Int
         get() = resolutions.size + hdr.size + codecs.size + audio.size + sources.size +
-            (if (maxSizeGb != null) 1 else 0) + (if (instantOnly) 1 else 0) + (if (!hideLowQuality) 1 else 0)
+            (if (maxSizeGb != null) 1 else 0) + (if (instantOnly) 1 else 0) + (if (!hideLowQuality) 1 else 0) +
+            (if (airPlayOnly) 1 else 0)
 }
 
 internal data class SmartStreamSettings(
@@ -95,6 +98,7 @@ internal object SmartStreamSettingsRepository {
             "maxgb=${f.maxSizeGb ?: ""}",
             "instant=${if (f.instantOnly) 1 else 0}",
             "lowq=${if (f.hideLowQuality) 1 else 0}",
+            "airplay=${if (f.airPlayOnly) 1 else 0}",
         ).joinToString(";")
     }
 
@@ -120,6 +124,7 @@ internal object SmartStreamSettingsRepository {
                 maxSizeGb = map["maxgb"]?.toIntOrNull(),
                 instantOnly = map["instant"] == "1",
                 hideLowQuality = map["lowq"] != "0",
+                airPlayOnly = map["airplay"] == "1",
             ),
         )
     }

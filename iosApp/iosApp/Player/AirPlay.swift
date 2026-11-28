@@ -24,6 +24,24 @@ struct AirPlaySource {
     let headers: [String: String]
     /// The container and codecs are ones AirPlay receivers decode themselves.
     let isNativeCompatible: Bool
+    /// Container and codecs as mpv reports them, for the debug log.
+    let formatSummary: String
+
+    /// What kind of link it is, for the debug log; never the URL itself.
+    var linkSummary: String {
+        let host = url.host?.lowercased() ?? ""
+        let kind: String
+        if url.isFileURL {
+            kind = "local file"
+        } else if host == "localhost" || host.hasPrefix("127.") || host == "::1" {
+            kind = "server on the phone"
+        } else if host.hasPrefix("10.") || host.hasPrefix("192.168.") || host.hasPrefix("172.") || host.hasSuffix(".local") {
+            kind = "local network server"
+        } else {
+            kind = "internet server"
+        }
+        return "\(kind), \(url.scheme ?? "?"), \(headers.isEmpty ? "no headers" : "\(headers.count) headers")"
+    }
 
     private static let nativeContainers = ["mp4", "mov", "hls", "applehttp"]
     private static let nativeVideoCodecs: Set<String> = ["h264", "hevc"]
@@ -47,6 +65,8 @@ final class AirPlayController: NSObject {
     /// A native session waiting for the TV to take over.
     private var probe: AirPlayNativeSession?
     private var probeTimeout: DispatchWorkItem?
+    /// A relay starting up for a probe through the phone.
+    private var relayStarting: AirPlayRelay?
     /// The stream native AirPlay did not take, so it is not retried until the source or route changes.
     private var rejectedSourceUrl: URL?
     private var hintedSourceUrl: URL?
@@ -135,11 +155,15 @@ final class AirPlayController: NSObject {
             endSession(resumeLocally: true)
             rejectedSourceUrl = nil
             hintedSourceUrl = nil
-        } else if session == nil, probe == nil, let source = player.airPlaySource, source.url != rejectedSourceUrl {
+        } else if session == nil, probe == nil, relayStarting == nil,
+                  let source = player.airPlaySource, source.url != rejectedSourceUrl {
             if source.isNativeCompatible {
-                startProbe(source)
+                startProbe(source, viaRelay: false)
             } else {
-                InAppLogBridge.shared.info(tag: "AirPlay", message: "stream format is not one AirPlay TVs decode; native AirPlay skipped")
+                InAppLogBridge.shared.info(
+                    tag: "AirPlay",
+                    message: "stream format is not one AirPlay TVs decode (\(source.formatSummary)); native AirPlay skipped"
+                )
                 rejectedSourceUrl = source.url
             }
         }
@@ -150,9 +174,35 @@ final class AirPlayController: NSObject {
 
     // MARK: Native session
 
-    private func startProbe(_ source: AirPlaySource) {
-        InAppLogBridge.shared.info(tag: "AirPlay", message: "offering the stream to the AirPlay TV")
-        let candidate = AirPlayNativeSession(source: source)
+    /// Offers [source] to the TV: straight from its URL first, through the phone's relay when that failed.
+    private func startProbe(_ source: AirPlaySource, viaRelay: Bool) {
+        guard viaRelay else {
+            InAppLogBridge.shared.info(
+                tag: "AirPlay",
+                message: "offering the stream to the AirPlay TV (\(source.formatSummary), \(source.linkSummary))"
+            )
+            beginProbe(AirPlayNativeSession(source: source), source: source)
+            return
+        }
+        let relay = AirPlayRelay(source: source.url, headers: source.headers)
+        relayStarting = relay
+        relay.start { [weak self] relayUrl in
+            guard let self else { relay.stop(); return }
+            guard self.relayStarting === relay, !self.isInvalidated else { relay.stop(); return }
+            self.relayStarting = nil
+            guard let relayUrl, self.session == nil, self.probe == nil, Self.airPlayOutput != nil,
+                  self.player.airPlaySource?.url == source.url else {
+                relay.stop()
+                if relayUrl == nil { self.rejectedSourceUrl = source.url }
+                self.evaluate()
+                return
+            }
+            InAppLogBridge.shared.info(tag: "AirPlay", message: "offering the stream to the AirPlay TV through the phone")
+            self.beginProbe(AirPlayNativeSession(source: source, relay: relay, relayUrl: relayUrl), source: source)
+        }
+    }
+
+    private func beginProbe(_ candidate: AirPlayNativeSession, source: AirPlaySource) {
         probe = candidate
         candidate.onExternalPlaybackChanged = { [weak self, weak candidate] active in
             guard let self, let candidate else { return }
@@ -167,7 +217,10 @@ final class AirPlayController: NSObject {
         let timeout = DispatchWorkItem { [weak self, weak candidate] in
             guard let self, let candidate, self.probe === candidate else { return }
             // An AirPlay speaker, or a TV that did not take the stream.
-            InAppLogBridge.shared.info(tag: "AirPlay", message: "AirPlay route did not take the video; staying on mpv")
+            InAppLogBridge.shared.info(
+                tag: "AirPlay",
+                message: "AirPlay route did not take the video in \(Int(Self.probeTimeoutSeconds)) s; staying on mpv"
+            )
             self.cancelProbe()
             self.rejectedSourceUrl = source.url
             self.updateOverlay()
@@ -199,17 +252,28 @@ final class AirPlayController: NSObject {
 
     private func nativeSessionFailed(_ candidate: AirPlayNativeSession, message: String) {
         guard candidate === session || candidate === probe else { return }
-        InAppLogBridge.shared.warn(tag: "AirPlay", message: "native AirPlay failed: \(message)")
-        rejectedSourceUrl = candidate.sourceUrl
+        InAppLogBridge.shared.warn(
+            tag: "AirPlay",
+            message: "native AirPlay failed\(candidate.viaRelay ? " through the phone" : ""): \(message)"
+        )
         if candidate === probe {
             cancelProbe()
         } else {
             endSession(resumeLocally: true)
         }
+        // The TV could not open the link itself: hand it the stream through the phone instead.
+        if !candidate.viaRelay, let source = player.airPlaySource, source.url == candidate.sourceUrl,
+           Self.airPlayOutput != nil {
+            startProbe(source, viaRelay: true)
+        } else {
+            rejectedSourceUrl = candidate.sourceUrl
+        }
         evaluate()
     }
 
     private func cancelProbe() {
+        relayStarting?.stop()
+        relayStarting = nil
         probeTimeout?.cancel()
         probeTimeout = nil
         probe?.invalidate()
@@ -242,7 +306,7 @@ final class AirPlayController: NSObject {
         overlay.show(deviceName: deviceName)
         guard
             !isInvalidated, player.participatesInAirPlay,
-            Self.airPlayOutput != nil, session == nil, probe == nil, !isVideoOnExternalDisplay,
+            Self.airPlayOutput != nil, session == nil, probe == nil, relayStarting == nil, !isVideoOnExternalDisplay,
             let rejected = rejectedSourceUrl, rejected != hintedSourceUrl,
             rejected == player.airPlaySource?.url
         else { return }
@@ -270,9 +334,12 @@ final class AirPlayController: NSObject {
 /// An AVPlayer that only plays through AirPlay: the TV fetches and decodes the stream.
 final class AirPlayNativeSession: NSObject {
     let sourceUrl: URL
+    /// Plays through the phone's relay rather than from the stream URL.
+    var viaRelay: Bool { relay != nil }
     var onExternalPlaybackChanged: ((Bool) -> Void)?
     var onFailure: ((String) -> Void)?
 
+    private let relay: AirPlayRelay?
     private let avPlayer: AVPlayer
     private let item: AVPlayerItem
     private var observations: [NSKeyValueObservation] = []
@@ -284,13 +351,16 @@ final class AirPlayNativeSession: NSObject {
     private(set) var isEnded = false
     private(set) var tracksGeneration: Int64 = 0
 
-    init(source: AirPlaySource) {
+    /// Plays [source] from its URL, or from [relayUrl] when [relay] serves it from the phone.
+    init(source: AirPlaySource, relay: AirPlayRelay? = nil, relayUrl: URL? = nil) {
         sourceUrl = source.url
+        self.relay = relay
         var options: [String: Any] = [:]
-        if !source.headers.isEmpty {
+        // The relay adds the headers itself.
+        if relay == nil, !source.headers.isEmpty {
             options["AVURLAssetHTTPHeaderFieldsKey"] = source.headers
         }
-        let asset = AVURLAsset(url: source.url, options: options)
+        let asset = AVURLAsset(url: relayUrl ?? source.url, options: options)
         item = AVPlayerItem(asset: asset)
         avPlayer = AVPlayer(playerItem: item)
         avPlayer.allowsExternalPlayback = true
@@ -327,6 +397,7 @@ final class AirPlayNativeSession: NSObject {
         onFailure = nil
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
+        relay?.stop()
     }
 
     var isMuted: Bool {
@@ -428,7 +499,7 @@ final class AirPlayNativeSession: NSObject {
             if let pendingSeekMs { seek(toMs: pendingSeekMs) }
             loadMediaSelectionGroups()
         case .failed:
-            onFailure?(item.error?.localizedDescription ?? "the stream could not be opened")
+            onFailure?(failureDescription(item.error))
         default:
             break
         }
@@ -458,8 +529,24 @@ final class AirPlayNativeSession: NSObject {
     @objc private func failedToPlayToEnd(_ notification: Notification) {
         let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
         DispatchQueue.main.async { [weak self] in
-            self?.onFailure?(error?.localizedDescription ?? "playback stopped")
+            guard let self else { return }
+            self.onFailure?(self.failureDescription(error))
         }
+    }
+
+    /// The error with its codes, the underlying error and the last access-log error, for the debug log.
+    private func failureDescription(_ error: Error?) -> String {
+        var parts: [String] = []
+        if let error = error as NSError? {
+            parts.append("\(error.localizedDescription) [\(error.domain) \(error.code)]")
+            if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+                parts.append("underlying [\(underlying.domain) \(underlying.code)]")
+            }
+        }
+        if let event = item.errorLog()?.events.last {
+            parts.append("errorLog [\(event.errorDomain) \(event.errorStatusCode)] \(event.errorComment ?? "")")
+        }
+        return parts.isEmpty ? "unknown error" : parts.joined(separator: "; ")
     }
 
     private static func milliseconds(_ time: CMTime) -> Int64 {
@@ -610,10 +697,24 @@ final class ExternalDisplay {
         controller?.setShowsVideo(showsVideo)
     }
 
+    private init() {
+        // Diagnostics for the debug log: a TV that connects without iOS giving Nuvio a window on it.
+        NotificationCenter.default.addObserver(forName: UIScreen.didConnectNotification, object: nil, queue: .main) { [weak self] _ in
+            InAppLogBridge.shared.info(tag: "AirPlay", message: "a screen connected (\(UIScreen.screens.count) screens)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                guard let self, self.window == nil else { return }
+                InAppLogBridge.shared.warn(tag: "AirPlay", message: "a screen is connected but iOS gave Nuvio no window on it; it stays mirrored")
+            }
+        }
+    }
+
     /// Called by the video host when the TV window lays out, so the player can resize its drawable.
     var onVideoHostLayout: (() -> Void)?
 }
 
+/// Named in Info.plist (`UIWindowSceneSessionRoleExternalDisplayNonInteractive`): iOS only gives the app
+/// its own window on a mirrored TV when the role is declared there.
+@objc(NuvioExternalDisplaySceneDelegate)
 final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }

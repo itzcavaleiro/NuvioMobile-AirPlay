@@ -3264,14 +3264,16 @@ extension MPVPlayerViewController {
             let url = URL(string: request.urlString),
             let scheme = url.scheme?.lowercased(), ["http", "https", "file"].contains(scheme)
         else { return nil }
+        let fileFormat = getString("file-format") ?? ""
+        let videoCodec = getString("current-tracks/video/codec") ?? ""
+        let audioCodec = getString("current-tracks/audio/codec") ?? ""
         return AirPlaySource(
             url: url,
             headers: activeRequestHeaders,
             isNativeCompatible: AirPlaySource.isNativeCompatible(
-                fileFormat: getString("file-format") ?? "",
-                videoCodec: getString("current-tracks/video/codec") ?? "",
-                audioCodec: getString("current-tracks/audio/codec") ?? ""
-            )
+                fileFormat: fileFormat, videoCodec: videoCodec, audioCodec: audioCodec
+            ),
+            formatSummary: "format=\(fileFormat) video=\(videoCodec) audio=\(audioCodec)"
         )
     }
 

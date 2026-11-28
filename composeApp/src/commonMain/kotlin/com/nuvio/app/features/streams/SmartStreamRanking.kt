@@ -180,6 +180,7 @@ internal object SmartStreamRanking {
     internal fun matches(info: SmartStreamInfo, filters: SmartStreamFilters): Boolean {
         if (filters.hideLowQuality && info.isLowQuality) return false
         if (filters.instantOnly && info.instant != SmartInstant.YES) return false
+        if (filters.airPlayOnly && !info.isAirPlayReady) return false
         if (filters.resolutions.isNotEmpty() && info.resolution !in filters.resolutions) return false
         if (filters.hdr.isNotEmpty()) {
             val kind = when (info.hdr) {

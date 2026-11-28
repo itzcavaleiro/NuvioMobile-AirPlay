@@ -16,6 +16,7 @@ internal class SmartLabels(
     val sizeAny: String,
     val instantOnly: String,
     val showingLowQuality: String,
+    val airPlayOnly: String,
 ) {
     fun limit(value: SmartResolutionLimit): String = when (value) {
         SmartResolutionLimit.AUTO -> limitAuto
@@ -54,6 +55,7 @@ internal fun rememberSmartLabels(): SmartLabels = SmartLabels(
     sizeAny = stringResource(Res.string.smart_streams_size_any),
     instantOnly = stringResource(Res.string.smart_streams_instant_only),
     showingLowQuality = stringResource(Res.string.smart_streams_showing_low_quality),
+    airPlayOnly = stringResource(Res.string.smart_streams_airplay_only),
 )
 
 @Composable

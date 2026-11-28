@@ -13,6 +13,7 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         OrientationLockCoordinator.shared.start()
+        _ = ExternalDisplay.shared
         DownloadsLiveActivityManager.shared.start()
         UNUserNotificationCenter.current().delegate = self
         return true
@@ -27,6 +28,7 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
     ) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
         if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+            InAppLogBridge.shared.info(tag: "AirPlay", message: "iOS is giving Nuvio a window on the external display")
             configuration.delegateClass = ExternalDisplaySceneDelegate.self
         }
         return configuration

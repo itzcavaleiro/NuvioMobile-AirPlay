@@ -14,6 +14,8 @@
     <string name="smart_streams_instant_only">Instant only</string>
     <string name="smart_streams_instant_only_description">Streams that start with no waiting</string>
     <string name="smart_streams_showing_low_quality">Showing low quality</string>
+    <string name="smart_streams_airplay_only">AirPlay ready</string>
+    <string name="smart_streams_airplay_only_description">MP4 and HLS streams a TV plays straight from the link, at full quality</string>
     <string name="smart_streams_hide_low_quality">Hide low quality</string>
     <string name="smart_streams_hide_low_quality_description">CAM, telesync and screener copies</string>
     <string name="smart_streams_sort_title">Sort streams</string>
