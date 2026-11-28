@@ -10,19 +10,23 @@ import ComposeApp
 /// fetches the stream with the phone's headers, and passes it through, Range requests included. HLS
 /// playlists are rewritten so their segments and keys come through the relay too.
 ///
+/// With a converter it serves the converter's HLS stream (`/<token>/hls/...`) instead of passing the source through.
+///
 /// Every path starts with a random token, so other devices on the network cannot use the relay.
 final class AirPlayRelay {
     private let source: URL
     private let headers: [String: String]
+    private let converter: AirPlayHlsConverter?
     private let token = UUID().uuidString.lowercased()
     private let queue = DispatchQueue(label: "com.nuvio.airplay.relay")
     private var listener: NWListener?
     private var exchanges: [ObjectIdentifier: RelayExchange] = [:]
     private var baseUrl: URL?
 
-    init(source: URL, headers: [String: String]) {
+    init(source: URL, headers: [String: String], converter: AirPlayHlsConverter? = nil) {
         self.source = source
         self.headers = headers
+        self.converter = converter
     }
 
     /// Starts listening and calls back on the main queue with the URL the TV should open, or nil when the
@@ -56,7 +60,10 @@ final class AirPlayRelay {
                 self.baseUrl = base
                 let name = Self.pathName(for: self.source)
                 InAppLogBridge.shared.info(tag: "AirPlay", message: "relay listening on the local network, port \(port)")
-                DispatchQueue.main.async { completion(base.appendingPathComponent("s").appendingPathComponent(name)) }
+                let entry = self.converter != nil
+                    ? base.appendingPathComponent("hls").appendingPathComponent("master.m3u8")
+                    : base.appendingPathComponent("s").appendingPathComponent(name)
+                DispatchQueue.main.async { completion(entry) }
             case .failed(let error):
                 reported = true
                 InAppLogBridge.shared.warn(tag: "AirPlay", message: "relay: listener failed: \(error)")
@@ -72,6 +79,7 @@ final class AirPlayRelay {
     }
 
     func stop() {
+        converter?.close()
         queue.async { [self] in
             listener?.cancel()
             listener = nil
@@ -88,7 +96,8 @@ final class AirPlayRelay {
             queue: queue,
             headers: headers,
             resolve: { [weak self] path in self?.upstream(forPath: path) },
-            relayUrl: { [weak self] url in self?.relayUrl(for: url) }
+            relayUrl: { [weak self] url in self?.relayUrl(for: url) },
+            converted: { [weak self] path in self?.convertedResponder(forPath: path) }
         )
         let id = ObjectIdentifier(exchange)
         exchanges[id] = exchange
@@ -111,6 +120,16 @@ final class AirPlayRelay {
         default:
             return nil
         }
+    }
+
+    /// For `/<token>/hls/<path>`, a function that makes the converter's answer (it blocks while it reads).
+    private func convertedResponder(forPath path: String) -> (() -> AirPlayHlsConverter.Response)? {
+        guard let converter else { return nil }
+        let clean = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        let prefix = "/\(token)/hls/"
+        guard clean.hasPrefix(prefix) else { return nil }
+        let subpath = String(clean.dropFirst(prefix.count))
+        return { converter.response(for: subpath) }
     }
 
     private func relayUrl(for upstream: URL) -> URL? {
@@ -177,6 +196,7 @@ private final class RelayExchange: NSObject, URLSessionDataDelegate {
     private let headers: [String: String]
     private let resolve: (String) -> URL?
     private let relayUrl: (URL) -> URL?
+    private let converted: (String) -> (() -> AirPlayHlsConverter.Response)?
     var onFinish: (() -> Void)?
 
     private var requestData = Data()
@@ -200,13 +220,15 @@ private final class RelayExchange: NSObject, URLSessionDataDelegate {
         queue: DispatchQueue,
         headers: [String: String],
         resolve: @escaping (String) -> URL?,
-        relayUrl: @escaping (URL) -> URL?
+        relayUrl: @escaping (URL) -> URL?,
+        converted: @escaping (String) -> (() -> AirPlayHlsConverter.Response)?
     ) {
         self.connection = connection
         self.queue = queue
         self.headers = headers
         self.resolve = resolve
         self.relayUrl = relayUrl
+        self.converted = converted
     }
 
     func start() {
@@ -247,6 +269,15 @@ private final class RelayExchange: NSObject, URLSessionDataDelegate {
             return
         }
         isHead = requestLine[0] == "HEAD"
+        if let responder = converted(requestLine[1]) {
+            // The converter reads the source over the network; keep that off the relay's queue.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let response = responder()
+                guard let self else { return }
+                self.queue.async { self.sendLocal(response) }
+            }
+            return
+        }
         guard let upstream = resolve(requestLine[1]) else {
             respond(status: 404)
             return
@@ -354,6 +385,16 @@ private final class RelayExchange: NSObject, URLSessionDataDelegate {
     }
 
     // MARK: Sending
+
+    private func sendLocal(_ response: AirPlayHlsConverter.Response) {
+        guard !isFinished else { return }
+        sendHead(status: response.status, fields: [
+            "Content-Type": response.contentType,
+            "Content-Length": String(response.body.count),
+        ])
+        if !isHead { send(response.body) }
+        close()
+    }
 
     private func respond(status: Int) {
         sendHead(status: status, fields: ["Content-Length": "0"])

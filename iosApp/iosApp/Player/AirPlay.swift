@@ -26,6 +26,10 @@ struct AirPlaySource {
     let isNativeCompatible: Bool
     /// Container and codecs as mpv reports them, for the debug log.
     let formatSummary: String
+    /// The phone can repackage it as HLS, which is how add-on subtitles reach the TV.
+    let isConvertible: Bool
+    /// The add-on subtitle mpv shows, if one is selected.
+    let subtitle: AirPlaySubtitle?
 
     /// What kind of link it is, for the debug log; never the URL itself.
     var linkSummary: String {
@@ -57,6 +61,24 @@ struct AirPlaySource {
 
 // MARK: - Controller
 
+/// How a native session reaches the TV, in the order they are tried.
+enum AirPlayProbeMode {
+    /// Repackaged as HLS on the phone, with the add-on subtitle.
+    case converted
+    /// The TV fetches the stream URL itself.
+    case direct
+    /// The phone passes the stream through.
+    case relay
+
+    var logLabel: String {
+        switch self {
+        case .converted: return " as HLS with subtitles"
+        case .direct: return ""
+        case .relay: return " through the phone"
+        }
+    }
+}
+
 /// Moves the player's video to an AirPlay TV and back. Owned by one full-screen mpv player.
 final class AirPlayController: NSObject {
     private unowned let player: MPVPlayerViewController
@@ -70,6 +92,10 @@ final class AirPlayController: NSObject {
     /// The stream native AirPlay did not take, so it is not retried until the source or route changes.
     private var rejectedSourceUrl: URL?
     private var hintedSourceUrl: URL?
+    /// An add-on subtitle picked while the TV plays; it wins over what mpv shows.
+    private var requestedSubtitle: AirPlaySubtitle?
+    /// The subtitle conversion that failed for this source, so it is not retried.
+    private var failedConversionSubtitle: AirPlaySubtitle?
     private(set) var isVideoOnExternalDisplay = false
     private var isInvalidated = false
 
@@ -121,7 +147,44 @@ final class AirPlayController: NSObject {
         endSession(resumeLocally: false)
         rejectedSourceUrl = nil
         hintedSourceUrl = nil
+        requestedSubtitle = nil
+        failedConversionSubtitle = nil
         overlay.hideHint()
+    }
+
+    /// An add-on subtitle was picked in the player. While the TV plays, the stream is offered again as HLS
+    /// with that subtitle, since a TV playing a plain MP4 cannot take one.
+    func subtitleRequested(url: String) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.subtitleRequested(url: url) }
+            return
+        }
+        guard let parsed = URL(string: url) else { return }
+        let subtitle = AirPlaySubtitle(url: parsed, language: "", name: "Subtitles")
+        requestedSubtitle = subtitle
+        guard let current = session, current.subtitle != subtitle, let source = player.airPlaySource else { return }
+        guard source.isConvertible else {
+            InAppLogBridge.shared.info(tag: "AirPlay", message: "add-on subtitles on the TV need an MP4 with H.264 video (\(source.formatSummary))")
+            overlay.showHint("Subtitles from add-ons reach the TV with MP4 streams for now. For this video, use Screen Mirroring in Control Center.")
+            return
+        }
+        failedConversionSubtitle = nil
+        InAppLogBridge.shared.info(tag: "AirPlay", message: "subtitle picked; offering the stream again with it")
+        endSession(resumeLocally: true)
+        startProbe(source, mode: .converted)
+        updateOverlay()
+    }
+
+    /// The add-on subtitles were removed in the player; later offers go without them.
+    func subtitleCleared() {
+        DispatchQueue.main.async { [weak self] in self?.requestedSubtitle = nil }
+    }
+
+    /// The subtitle the TV should show for [source], when it can be sent there.
+    private func subtitleToConvert(for source: AirPlaySource) -> AirPlaySubtitle? {
+        guard source.isConvertible, let subtitle = requestedSubtitle ?? source.subtitle,
+              subtitle != failedConversionSubtitle else { return nil }
+        return subtitle
     }
 
     func invalidate() {
@@ -158,7 +221,7 @@ final class AirPlayController: NSObject {
         } else if session == nil, probe == nil, relayStarting == nil,
                   let source = player.airPlaySource, source.url != rejectedSourceUrl {
             if source.isNativeCompatible {
-                startProbe(source, viaRelay: false)
+                startProbe(source, mode: subtitleToConvert(for: source) != nil ? .converted : .direct)
             } else {
                 InAppLogBridge.shared.info(
                     tag: "AirPlay",
@@ -174,17 +237,21 @@ final class AirPlayController: NSObject {
 
     // MARK: Native session
 
-    /// Offers [source] to the TV: straight from its URL first, through the phone's relay when that failed.
-    private func startProbe(_ source: AirPlaySource, viaRelay: Bool) {
-        guard viaRelay else {
-            InAppLogBridge.shared.info(
-                tag: "AirPlay",
-                message: "offering the stream to the AirPlay TV (\(source.formatSummary), \(source.linkSummary))"
-            )
-            beginProbe(AirPlayNativeSession(source: source), source: source)
+    /// Offers [source] to the TV in [mode]. When a mode fails, `nativeSessionFailed` tries the next one.
+    private func startProbe(_ source: AirPlaySource, mode: AirPlayProbeMode) {
+        InAppLogBridge.shared.info(
+            tag: "AirPlay",
+            message: "offering the stream to the AirPlay TV\(mode.logLabel) (\(source.formatSummary), \(source.linkSummary))"
+        )
+        guard mode != .direct else {
+            beginProbe(AirPlayNativeSession(source: source, mode: .direct), source: source)
             return
         }
-        let relay = AirPlayRelay(source: source.url, headers: source.headers)
+        let subtitle = mode == .converted ? subtitleToConvert(for: source) : nil
+        let converter = mode == .converted
+            ? AirPlayHlsConverter(source: source.url, headers: source.headers, subtitle: subtitle)
+            : nil
+        let relay = AirPlayRelay(source: source.url, headers: source.headers, converter: converter)
         relayStarting = relay
         relay.start { [weak self] relayUrl in
             guard let self else { relay.stop(); return }
@@ -197,8 +264,10 @@ final class AirPlayController: NSObject {
                 self.evaluate()
                 return
             }
-            InAppLogBridge.shared.info(tag: "AirPlay", message: "offering the stream to the AirPlay TV through the phone")
-            self.beginProbe(AirPlayNativeSession(source: source, relay: relay, relayUrl: relayUrl), source: source)
+            self.beginProbe(
+                AirPlayNativeSession(source: source, mode: mode, relay: relay, relayUrl: relayUrl, subtitle: subtitle),
+                source: source
+            )
         }
     }
 
@@ -252,19 +321,23 @@ final class AirPlayController: NSObject {
 
     private func nativeSessionFailed(_ candidate: AirPlayNativeSession, message: String) {
         guard candidate === session || candidate === probe else { return }
-        InAppLogBridge.shared.warn(
-            tag: "AirPlay",
-            message: "native AirPlay failed\(candidate.viaRelay ? " through the phone" : ""): \(message)"
-        )
+        InAppLogBridge.shared.warn(tag: "AirPlay", message: "native AirPlay failed\(candidate.mode.logLabel): \(message)")
         if candidate === probe {
             cancelProbe()
         } else {
             endSession(resumeLocally: true)
         }
-        // The TV could not open the link itself: hand it the stream through the phone instead.
-        if !candidate.viaRelay, let source = player.airPlaySource, source.url == candidate.sourceUrl,
-           Self.airPlayOutput != nil {
-            startProbe(source, viaRelay: true)
+        // Without subtitles straight from the link next, and through the phone after that.
+        let next: AirPlayProbeMode?
+        switch candidate.mode {
+        case .converted:
+            failedConversionSubtitle = candidate.subtitle
+            next = .direct
+        case .direct: next = .relay
+        case .relay: next = nil
+        }
+        if let next, let source = player.airPlaySource, source.url == candidate.sourceUrl, Self.airPlayOutput != nil {
+            startProbe(source, mode: next)
         } else {
             rejectedSourceUrl = candidate.sourceUrl
         }
@@ -334,8 +407,9 @@ final class AirPlayController: NSObject {
 /// An AVPlayer that only plays through AirPlay: the TV fetches and decodes the stream.
 final class AirPlayNativeSession: NSObject {
     let sourceUrl: URL
-    /// Plays through the phone's relay rather than from the stream URL.
-    var viaRelay: Bool { relay != nil }
+    let mode: AirPlayProbeMode
+    /// The add-on subtitle the converted stream carries; nil otherwise.
+    let subtitle: AirPlaySubtitle?
     var onExternalPlaybackChanged: ((Bool) -> Void)?
     var onFailure: ((String) -> Void)?
 
@@ -352,8 +426,16 @@ final class AirPlayNativeSession: NSObject {
     private(set) var tracksGeneration: Int64 = 0
 
     /// Plays [source] from its URL, or from [relayUrl] when [relay] serves it from the phone.
-    init(source: AirPlaySource, relay: AirPlayRelay? = nil, relayUrl: URL? = nil) {
+    init(
+        source: AirPlaySource,
+        mode: AirPlayProbeMode,
+        relay: AirPlayRelay? = nil,
+        relayUrl: URL? = nil,
+        subtitle: AirPlaySubtitle? = nil
+    ) {
         sourceUrl = source.url
+        self.mode = mode
+        self.subtitle = subtitle
         self.relay = relay
         var options: [String: Any] = [:]
         // The relay adds the headers itself.
@@ -514,6 +596,10 @@ final class AirPlayNativeSession: NSObject {
                 guard let self else { return }
                 self.audibleGroup = audible
                 self.legibleGroup = legible
+                // Show the subtitle that was picked; AVPlayer would only turn it on for caption users.
+                if self.subtitle != nil, let legible, let option = legible.options.first {
+                    self.item.select(option, in: legible)
+                }
                 self.tracksGeneration &+= 1
             }
         }

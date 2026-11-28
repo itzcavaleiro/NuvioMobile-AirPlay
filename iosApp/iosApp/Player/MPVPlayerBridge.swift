@@ -235,11 +235,17 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func selectSubtitleTrack(trackId: Int32) {
         if let airPlaySession { airPlaySession.selectSubtitle(Int(trackId)) } else { playerVC?.selectSubtitle(Int(trackId)) }
     }
-    func setSubtitleUrl(url: String) { playerVC?.addSubtitleUrl(url) }
+    func setSubtitleUrl(url: String) {
+        playerVC?.addSubtitleUrl(url)
+        playerVC?.airPlay.subtitleRequested(url: url)
+    }
     func replaceExternalSubtitle(replacedUrl: String, path: String) {
         playerVC?.replaceExternalSubtitle(replacedUrl, path: path)
     }
-    func clearExternalSubtitle() { playerVC?.removeExternalSubtitles() }
+    func clearExternalSubtitle() {
+        playerVC?.removeExternalSubtitles()
+        playerVC?.airPlay.subtitleCleared()
+    }
     func clearExternalSubtitleAndSelect(trackId: Int32) { playerVC?.removeExternalSubtitlesAndSelect(Int(trackId)) }
     func setSubtitleDelayMs(delayMs: Int32) { playerVC?.setSubtitleDelayMs(Int(delayMs)) }
     func setSubtitleTextHandler(handler: SubtitleTextHandler?) {
@@ -3273,8 +3279,20 @@ extension MPVPlayerViewController {
             isNativeCompatible: AirPlaySource.isNativeCompatible(
                 fileFormat: fileFormat, videoCodec: videoCodec, audioCodec: audioCodec
             ),
-            formatSummary: "format=\(fileFormat) video=\(videoCodec) audio=\(audioCodec)"
+            formatSummary: "format=\(fileFormat) video=\(videoCodec) audio=\(audioCodec)",
+            isConvertible: AirPlayHlsConverter.canConvert(fileFormat: fileFormat, videoCodec: videoCodec, audioCodec: audioCodec),
+            subtitle: selectedExternalSubtitle
         )
+    }
+
+    /// The add-on (external) subtitle mpv shows, as AirPlay can carry it.
+    private var selectedExternalSubtitle: AirPlaySubtitle? {
+        guard getString("current-tracks/sub/external") == "yes",
+              let file = getString("current-tracks/sub/external-filename"), !file.isEmpty else { return nil }
+        let url = URL(string: file).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(fileURLWithPath: file)
+        let language = getString("current-tracks/sub/lang") ?? ""
+        let title = getString("current-tracks/sub/title") ?? ""
+        return AirPlaySubtitle(url: url, language: language, name: title.isEmpty ? "Subtitles" : title)
     }
 
     /// Moves mpv's picture into [host] on an external display, or back to the phone when nil.
