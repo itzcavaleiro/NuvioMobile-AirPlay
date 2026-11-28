@@ -174,6 +174,11 @@ actual fun PlatformPlayerSurface(
                 bridge.startPictureInPicture()
             }
 
+            override fun showCastDialog() {
+                InAppLogger.info("Player/iOS", "AirPlay picker requested")
+                bridge.showAirPlayPicker()
+            }
+
             override fun setVideoZoom(scale: Float) {
                 bridge.setVideoZoom(scale.toDouble())
             }
@@ -556,6 +561,8 @@ actual fun PlatformPlayerSurface(
                 videoHeight = bridge.getVideoHeight().coerceAtLeast(0),
                 mediaInfoJson = bridge.getMediaInfoJson(),
                 chapters = chapters,
+                castAvailable = true,
+                castDeviceName = bridge.getAirPlayDeviceName().ifBlank { null },
             )
             latestOnSnapshot.value(snapshot)
             val errorMessage = bridge.getErrorMessage().ifBlank { null }

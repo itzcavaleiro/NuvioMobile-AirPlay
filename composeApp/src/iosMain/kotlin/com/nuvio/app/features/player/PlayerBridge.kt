@@ -24,6 +24,10 @@ interface NuvioPlayerBridge {
     fun getKeepsPlaybackInBackground(): Boolean
     fun retry()
     fun isPictureInPictureSupported(): Boolean
+    /** Opens the system AirPlay device picker. */
+    fun showAirPlayPicker()
+    /** The AirPlay TV the video is playing on, or empty while it plays on the phone. */
+    fun getAirPlayDeviceName(): String
     fun getTracksGeneration(): Long
     fun startPictureInPicture()
     fun setVideoZoom(scale: Double)

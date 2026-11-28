@@ -63,10 +63,23 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
         }
     }
 
-    func play() { playerVC?.playPlayback() }
-    func pause() { playerVC?.pausePlayback() }
-    func seekTo(positionMs: Int64) { playerVC?.seekToMs(positionMs) }
-    func seekBy(offsetMs: Int64) { playerVC?.seekByMs(offsetMs) }
+    /// The AirPlay session the TV is playing; playback and track calls go to it instead of mpv.
+    private var airPlaySession: AirPlayNativeSession? { playerVC?.airPlay.session }
+
+    func play() {
+        if let airPlaySession { airPlaySession.play() } else { playerVC?.playPlayback() }
+    }
+    func pause() {
+        if let airPlaySession { airPlaySession.pause() } else { playerVC?.pausePlayback() }
+    }
+    func seekTo(positionMs: Int64) {
+        if let airPlaySession { airPlaySession.seek(toMs: positionMs) } else { playerVC?.seekToMs(positionMs) }
+    }
+    func seekBy(offsetMs: Int64) {
+        if let airPlaySession { airPlaySession.seek(byMs: offsetMs) } else { playerVC?.seekByMs(offsetMs) }
+    }
+    func showAirPlayPicker() { playerVC?.airPlay.showRoutePicker() }
+    func getAirPlayDeviceName() -> String { playerVC?.airPlay.deviceName ?? "" }
     func setSystemControlHandler(handler: PlayerSystemControlHandler?) {
         if let handler {
             ensurePlayerViewController().systemControlHandler = handler
@@ -146,7 +159,10 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func applyAudioLanguagePreferences(languages: [String]) {
         ensurePlayerViewController().applyAudioLanguagePreferences(languages)
     }
-    func setPlaybackSpeed(speed: Float) { playerVC?.setSpeed(speed) }
+    func setPlaybackSpeed(speed: Float) {
+        playerVC?.setSpeed(speed)
+        airPlaySession?.setSpeed(speed)
+    }
     func getVolume() -> Float { playerVC?.getVolume() ?? 1.0 }
     func setVolume(volume: Float) { playerVC?.setVolume(volume) }
     func setMuted(muted: Bool) { playerVC?.setMuted(muted) }
@@ -157,58 +173,68 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     }
 
     // Audio tracks
-    func getTracksGeneration() -> Int64 { playerVC?.tracksGeneration ?? -1 }
-    func getAudioTrackCount() -> Int32 { Int32(playerVC?.audioTracks.count ?? 0) }
+    // Native AirPlay generations count from a far-off base so a switch always reads as new tracks.
+    func getTracksGeneration() -> Int64 {
+        if let airPlaySession { return Int64.max / 2 + airPlaySession.tracksGeneration }
+        return playerVC?.tracksGeneration ?? -1
+    }
+    private var audioTracks: [TrackInfo] { airPlaySession?.audioTracks ?? playerVC?.audioTracks ?? [] }
+    private var subtitleTracks: [TrackInfo] { airPlaySession?.subtitleTracks ?? playerVC?.subtitleTracks ?? [] }
+    func getAudioTrackCount() -> Int32 { Int32(audioTracks.count) }
     func getAudioTrackIndex(at: Int32) -> Int32 {
-        guard let t = playerVC?.audioTracks, Int(at) < t.count else { return 0 }
+        let t = audioTracks; guard Int(at) < t.count else { return 0 }
         return Int32(t[Int(at)].index)
     }
     func getAudioTrackId(at: Int32) -> String {
-        guard let t = playerVC?.audioTracks, Int(at) < t.count else { return "0" }
+        let t = audioTracks; guard Int(at) < t.count else { return "0" }
         return "\(t[Int(at)].id)"
     }
     func getAudioTrackLabel(at: Int32) -> String {
-        guard let t = playerVC?.audioTracks, Int(at) < t.count else { return "" }
+        let t = audioTracks; guard Int(at) < t.count else { return "" }
         return t[Int(at)].title
     }
     func getAudioTrackLang(at: Int32) -> String {
-        guard let t = playerVC?.audioTracks, Int(at) < t.count else { return "" }
+        let t = audioTracks; guard Int(at) < t.count else { return "" }
         return t[Int(at)].lang
     }
     func isAudioTrackSelected(at: Int32) -> Bool {
-        guard let t = playerVC?.audioTracks, Int(at) < t.count else { return false }
+        let t = audioTracks; guard Int(at) < t.count else { return false }
         return t[Int(at)].selected
     }
 
     // Subtitle tracks
-    func getSubtitleTrackCount() -> Int32 { Int32(playerVC?.subtitleTracks.count ?? 0) }
+    func getSubtitleTrackCount() -> Int32 { Int32(subtitleTracks.count) }
     func getSubtitleTrackIndex(at: Int32) -> Int32 {
-        guard let t = playerVC?.subtitleTracks, Int(at) < t.count else { return 0 }
+        let t = subtitleTracks; guard Int(at) < t.count else { return 0 }
         return Int32(t[Int(at)].index)
     }
     func getSubtitleTrackId(at: Int32) -> String {
-        guard let t = playerVC?.subtitleTracks, Int(at) < t.count else { return "0" }
+        let t = subtitleTracks; guard Int(at) < t.count else { return "0" }
         return "\(t[Int(at)].id)"
     }
     func getSubtitleTrackLabel(at: Int32) -> String {
-        guard let t = playerVC?.subtitleTracks, Int(at) < t.count else { return "" }
+        let t = subtitleTracks; guard Int(at) < t.count else { return "" }
         return t[Int(at)].title
     }
     func getSubtitleTrackLang(at: Int32) -> String {
-        guard let t = playerVC?.subtitleTracks, Int(at) < t.count else { return "" }
+        let t = subtitleTracks; guard Int(at) < t.count else { return "" }
         return t[Int(at)].lang
     }
     func isSubtitleTrackSelected(at: Int32) -> Bool {
-        guard let t = playerVC?.subtitleTracks, Int(at) < t.count else { return false }
+        let t = subtitleTracks; guard Int(at) < t.count else { return false }
         return t[Int(at)].selected
     }
     func getSubtitleTrackCodec(at: Int32) -> String {
-        guard let t = playerVC?.subtitleTracks, Int(at) < t.count else { return "" }
+        let t = subtitleTracks; guard Int(at) < t.count else { return "" }
         return t[Int(at)].codec
     }
 
-    func selectAudioTrack(trackId: Int32) { playerVC?.selectAudio(Int(trackId)) }
-    func selectSubtitleTrack(trackId: Int32) { playerVC?.selectSubtitle(Int(trackId)) }
+    func selectAudioTrack(trackId: Int32) {
+        if let airPlaySession { airPlaySession.selectAudio(Int(trackId)) } else { playerVC?.selectAudio(Int(trackId)) }
+    }
+    func selectSubtitleTrack(trackId: Int32) {
+        if let airPlaySession { airPlaySession.selectSubtitle(Int(trackId)) } else { playerVC?.selectSubtitle(Int(trackId)) }
+    }
     func setSubtitleUrl(url: String) { playerVC?.addSubtitleUrl(url) }
     func replaceExternalSubtitle(replacedUrl: String, path: String) {
         playerVC?.replaceExternalSubtitle(replacedUrl, path: path)
@@ -251,15 +277,21 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     }
 
     // State - refreshes position from mpv on each call (polled from Kotlin every 250ms)
-    func getIsLoading() -> Bool { playerVC?.refreshPlaybackState(); return playerVC?.isPlayerLoading ?? true }
-    func getIsOpening() -> Bool { !(playerVC?.isFileLoaded ?? false) }
-    func getIsPlaying() -> Bool { return playerVC?.isPlayerPlaying ?? false }
-    func getIsEnded() -> Bool { return playerVC?.isPlayerEnded ?? false }
-    func getDurationMs() -> Int64 { return playerVC?.durationMs ?? 0 }
-    func getPositionMs() -> Int64 { return playerVC?.positionMs ?? 0 }
+    func getIsLoading() -> Bool {
+        if let airPlaySession { return airPlaySession.isLoading }
+        playerVC?.refreshPlaybackState(); return playerVC?.isPlayerLoading ?? true
+    }
+    func getIsOpening() -> Bool { airPlaySession == nil && !(playerVC?.isFileLoaded ?? false) }
+    func getIsPlaying() -> Bool { airPlaySession?.isPlaying ?? playerVC?.isPlayerPlaying ?? false }
+    func getIsEnded() -> Bool { airPlaySession?.isEnded ?? playerVC?.isPlayerEnded ?? false }
+    func getDurationMs() -> Int64 {
+        if let airPlaySession, airPlaySession.durationMs > 0 { return airPlaySession.durationMs }
+        return playerVC?.durationMs ?? 0
+    }
+    func getPositionMs() -> Int64 { airPlaySession?.positionMs ?? playerVC?.positionMs ?? 0 }
     func networkSpeedBytesPerSecond() -> Int64 { return playerVC?.networkSpeedBytesPerSecond ?? -1 }
-    func getBufferedMs() -> Int64 { return playerVC?.bufferedMs ?? 0 }
-    func getPlaybackSpeed() -> Float { playerVC?.currentSpeed ?? 1.0 }
+    func getBufferedMs() -> Int64 { airPlaySession?.bufferedMs ?? playerVC?.bufferedMs ?? 0 }
+    func getPlaybackSpeed() -> Float { airPlaySession?.playbackSpeed ?? playerVC?.currentSpeed ?? 1.0 }
     func getVideoWidth() -> Int32 { Int32(playerVC?.currentVideoWidth ?? 0) }
     func getVideoHeight() -> Int32 { Int32(playerVC?.currentVideoHeight ?? 0) }
     func getErrorMessage() -> String { playerVC?.currentErrorMessage ?? "" }
@@ -349,6 +381,9 @@ final class MPVPlayerViewController: UIViewController {
     private var appliedAssBold: Bool?
     private var appliedSubPos: Int?
     private var pictureInPictureController: PlayerPictureInPictureController?
+    private(set) lazy var airPlay = AirPlayController(player: self)
+    /// The TV view mpv's layer is in while the video is on an external display; nil on the phone.
+    private(set) weak var videoSurfaceHost: UIView?
     var systemControlHandler: PlayerSystemControlHandler?
     var keepsPlaybackInBackground: Bool { pictureInPictureController?.keepsPlaybackAlive == true }
 
@@ -641,6 +676,7 @@ final class MPVPlayerViewController: UIViewController {
         }
         view.layer.addSublayer(pip.displayLayer)
         view.layer.addSublayer(metalLayer)
+        airPlay.install(in: view)
         layoutPlayerSurfaces()
 
         retireOtherPlayers()
@@ -839,12 +875,12 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func renderScale() -> CGFloat {
-        let screen = view.window?.screen ?? UIScreen.main
+        let screen = (videoSurfaceHost ?? view).window?.screen ?? UIScreen.main
         return max(screen.scale, screen.nativeScale)
     }
 
     private func layoutPlayerSurfaces() {
-        let bounds = CGRect(origin: .zero, size: externallyManagedViewSize ?? view.bounds.size)
+        let bounds = CGRect(origin: .zero, size: videoSurfaceHost?.bounds.size ?? externallyManagedViewSize ?? view.bounds.size)
         guard bounds.width > 1, bounds.height > 1 else { return }
 
         let scale = renderScale()
@@ -1206,6 +1242,7 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func queueLoad(_ request: PendingLoadRequest) {
+        airPlay.sourceWillChange()
         pendingLoadRequest = request
         attemptStartPendingLoad()
     }
@@ -1608,7 +1645,9 @@ final class MPVPlayerViewController: UIViewController {
         guard metalLayer.superlayer == nil, isViewLoaded else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if let displayLayer = pictureInPictureController?.displayLayer, displayLayer.superlayer === view.layer {
+        if let videoSurfaceHost {
+            videoSurfaceHost.layer.addSublayer(metalLayer)
+        } else if let displayLayer = pictureInPictureController?.displayLayer, displayLayer.superlayer === view.layer {
             view.layer.insertSublayer(metalLayer, above: displayLayer)
         } else {
             view.layer.addSublayer(metalLayer)
@@ -1799,6 +1838,7 @@ final class MPVPlayerViewController: UIViewController {
         guard isEmbeddedPreviewMode != enabled else { return }
         isEmbeddedPreviewMode = enabled
         if isViewLoaded {
+            airPlay.evaluate()
             setNeedsStatusBarAppearanceUpdate()
             setNeedsUpdateOfHomeIndicatorAutoHidden()
             setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
@@ -2088,7 +2128,9 @@ final class MPVPlayerViewController: UIViewController {
             }
             appliedAssBold = assBold
         }
-        let styled = usesStyledSubtitles && SubtitleRendering.shared.supportsTextOverlay(codec: codec)
+        // The text overlay is drawn on the phone, so mpv draws subtitles while the video is on a TV.
+        let styled = usesStyledSubtitles && videoSurfaceHost == nil &&
+            SubtitleRendering.shared.supportsTextOverlay(codec: codec)
         if styled != styledSubtitleVisible {
             setStringProperty("sub-visibility", styled ? "no" : "yes")
             styledSubtitleVisible = styled
@@ -2104,6 +2146,7 @@ final class MPVPlayerViewController: UIViewController {
 
     func destroyPlayer() {
         guard !isPlayerDestroyed else { return }
+        airPlay.invalidate()
         Self.livePlayers.removeAll { $0.value == nil || $0.value === self }
         pictureInPictureController?.invalidate()
         pictureInPictureController = nil
@@ -2797,6 +2840,7 @@ final class MPVPlayerViewController: UIViewController {
                         self.playbackStateGeneration &+= 1
                         self.invalidateMediaInfoCache()
                         self.isFileLoaded = true
+                        self.airPlay.evaluate()
                         let subtitles = self.startupSubtitles
                         self.startupSubtitles = []
                         subtitles.forEach { self.addSubtitle($0, mode: "auto") }
@@ -3203,5 +3247,44 @@ enum NuvioPlayerRegistration {
     static func register() {
         NuvioPlayerBridgeFactory.shared.registerFactory(creator: MPVPlayerBridgeCreator())
         NuvioSeekPreviewRegistry.shared.registerCreator(creator: FFmpegSeekPreviewGeneratorCreator())
+    }
+}
+
+// MARK: - AirPlay
+
+extension MPVPlayerViewController {
+    /// Only the full-screen player goes to a TV; trailer previews stay where they are.
+    var participatesInAirPlay: Bool { isViewLoaded && !isEmbeddedPreviewMode && !isPlayerDestroyed }
+
+    /// The loaded stream as AirPlay could take it, or nil while nothing is loaded or it has a separate audio URL.
+    var airPlaySource: AirPlaySource? {
+        guard
+            isFileLoaded, let request = lastLoadRequest,
+            (request.audioUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            let url = URL(string: request.urlString),
+            let scheme = url.scheme?.lowercased(), ["http", "https", "file"].contains(scheme)
+        else { return nil }
+        return AirPlaySource(
+            url: url,
+            headers: activeRequestHeaders,
+            isNativeCompatible: AirPlaySource.isNativeCompatible(
+                fileFormat: getString("file-format") ?? "",
+                videoCodec: getString("current-tracks/video/codec") ?? "",
+                audioCodec: getString("current-tracks/audio/codec") ?? ""
+            )
+        )
+    }
+
+    /// Moves mpv's picture into [host] on an external display, or back to the phone when nil.
+    func moveVideoSurface(to host: UIView?) {
+        guard isViewLoaded else { return }
+        videoSurfaceHost = host
+        ExternalDisplay.shared.onVideoHostLayout = host == nil ? nil : { [weak self] in self?.layoutPlayerSurfaces() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        metalLayer.removeFromSuperlayer()
+        CATransaction.commit()
+        reattachMetalLayerIfNeeded()
+        if mpv != nil { updateStyledSubtitle() }
     }
 }

@@ -18,6 +18,20 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
         return true
     }
 
+    // A mirrored or connected TV gets Nuvio's own window, so the player can show the video there
+    // full screen. Every other scene keeps SwiftUI's default configuration.
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        if connectingSceneSession.role == .windowExternalDisplayNonInteractive {
+            configuration.delegateClass = ExternalDisplaySceneDelegate.self
+        }
+        return configuration
+    }
+
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?

@@ -2,53 +2,74 @@
 
   <img src="https://nuvio.tv/assets/nuvio-app-logo-wordmark.webp" alt="Nuvio" width="320" />
 
-  <h1>Nuvio Enhanced</h1>
+  <h1>Nuvio AirPlay</h1>
 
   <p>
-    An unofficial fork of <a href="https://github.com/NuvioMedia/NuvioMobile">Nuvio Mobile</a> that keeps pace with
-    upstream and adds the features and platform polish on top of it.
+    A fork of <a href="https://github.com/luqmanfadlli/NuvioMobile-Enhanced">Nuvio Enhanced</a> that adds
+    <b>AirPlay to any TV</b> on iOS, on top of everything Nuvio Enhanced already has.
     <br /><br />
     Bring your own sources. Nuvio turns them into a library with artwork, ratings, subtitles, and your place saved on every screen.
   </p>
 
   <p>
-    <a href="https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases/latest">Releases</a> ·
+    <a href="https://github.com/itzcavaleiro/NuvioMobile-AirPlay/releases">Releases</a> ·
+    <a href="https://github.com/luqmanfadlli/NuvioMobile-Enhanced">Nuvio Enhanced</a> ·
     <a href="https://github.com/NuvioMedia/NuvioMobile">Upstream project</a> ·
-    <a href="https://nuvio.tv">nuvio.tv</a> ·
     <a href="https://nuvio.tv/support">Support Nuvio</a>
   </p>
 
 </div>
 
-> **Unofficial.** This fork is not affiliated with or supported by the Nuvio team. Please report bugs you find here to
-> **this** repository, not upstream — unless you can reproduce them on an official build too.
+> **Unofficial.** This fork is not affiliated with or supported by the Nuvio team or by Nuvio Enhanced. Please report
+> AirPlay bugs to **this** repository.
 
 ---
 
 ## Install
 
-### iOS — AltStore / SideStore
+### iOS
 
-Add this source, then install **Nuvio Enhanced** from it:
-
-```
-https://github.com/luqmanfadlli/NuvioMobile-Enhanced/raw/refs/heads/enhanced/store.json
-```
-or grab the IPA from [the latest release](https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases/latest).
-
-#### Beta builds
-
-Pre-release builds have their own source. Add it instead of the stable one if you want to try new features early:
-
-```
-https://github.com/luqmanfadlli/NuvioMobile-Enhanced/raw/refs/heads/enhanced/store-beta.json
-```
-
-Both sources install the same app, so use only one of them on a device. Beta IPAs are also attached to the [pre-releases](https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases).
+Download the IPA from [the releases](https://github.com/itzcavaleiro/NuvioMobile-AirPlay/releases) and install it with
+AltStore, SideStore or any other sideloading tool. It uses the same app ID as Nuvio Enhanced, so it installs over it.
 
 ### Android
 
-Grab the APK from [the latest release](https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases/latest). Beta APKs are on the [pre-releases](https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases).
+AirPlay is an Apple technology, so this fork changes nothing on Android. Use
+[Nuvio Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases/latest), which already casts with Google Cast.
+
+---
+
+## AirPlay
+
+Tap the **AirPlay** button in the player (where the Cast button is on Android) and pick your TV: an Apple TV or any TV
+with AirPlay 2 (Samsung, LG, Sony, Vizio, TCL…).
+
+While the video is on the TV, the phone is the remote: play/pause, seek, skip intro, next episode, speed, audio tracks
+and subtitles all work from the normal player controls, which stay on screen. The phone shows *Playing on &lt;TV&gt;*.
+
+Nuvio picks one of two ways to reach the TV for each video:
+
+| | Native AirPlay | Screen Mirroring |
+|---|---|---|
+| **Used for** | MP4/MOV/HLS with H.264 or HEVC video and AAC/AC3/EAC3 audio | Everything else: MKV, DTS/TrueHD, AV1… |
+| **How** | The TV fetches and plays the stream itself | Nuvio plays the video and shows only the picture, full screen, on the TV |
+| **Quality** | Original (4K, HDR) | Limited by mirroring (about 1080p, no HDR) |
+| **Subtitles** | Only the ones inside the stream | All, including add-on subtitles and their style |
+| **Phone** | Can be locked | Keep Nuvio open with the screen on |
+| **Start it** | AirPlay button in the player | Control Center → **Screen Mirroring** → your TV |
+
+If you pick a TV with the AirPlay button and the video can't go natively, Nuvio tells you to turn on Screen Mirroring.
+While mirroring, the TV shows the Nuvio logo when no video is playing.
+
+**Not yet:** converting MKV on the fly so it plays natively at full quality is planned. Streams that need request
+headers may not play natively, since the TV fetches them without the headers; they fall back to mirroring.
+
+### Building it yourself
+
+The IPA is built by the **AirPlay iOS Release** workflow (Actions tab → *Run workflow*). Nuvio Enhanced's own builds
+include API keys (TMDB, Trakt, SIMKL, Nuvio account sync) that are not part of the source; add your own as repository
+secrets to include them — the workflow lists the names. Without a TMDB key, enter your own in
+Settings → Content & Discovery → TMDB Enrichment.
 
 ---
 

@@ -1,0 +1,121 @@
+name: AirPlay iOS Release
+
+# Builds the unsigned iOS IPA of this fork on a GitHub-hosted Mac and attaches it to a release.
+# The upstream release workflows run on a private runner that forks cannot use.
+#
+# Optional repository secrets, passed to the build as runtime config (leave unset to build without them):
+# TMDB_API_KEY, TRAKT_CLIENT_ID, TRAKT_CLIENT_SECRET, SIMKL_CLIENT_ID, MDBLIST_CLIENT_ID, OMDB_API_KEY,
+# PREMIUMIZE_CLIENT_ID, NUVIO_SUPABASE_URL, NUVIO_SUPABASE_ANON_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create or update (for example v1.0.0-airplay.1)
+        required: true
+        type: string
+      configuration:
+        description: Release is optimized; Debug builds much faster
+        required: true
+        type: choice
+        options:
+          - Release
+          - Debug
+        default: Release
+      prerelease:
+        description: Mark the release as a pre-release
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: airplay-ios-release
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    name: Build unsigned ${{ inputs.configuration }} IPA
+    runs-on: macos-26
+    timeout-minutes: 300
+    env:
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      IOS_CONFIGURATION: ${{ inputs.configuration }}
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx5632M -XX:+UseG1GC
+      TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+      TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+      TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+      SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+      MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+      OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+      PREMIUMIZE_CLIENT_ID: ${{ secrets.PREMIUMIZE_CLIENT_ID }}
+      NUVIO_SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+      NUVIO_SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Select the newest Xcode 27
+        run: |
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "${xcode}" ]]; then
+            echo "No Xcode 27 on this runner:" >&2
+            ls -d /Applications/Xcode*.app >&2
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=${xcode}/Contents/Developer" >> "${GITHUB_ENV}"
+          DEVELOPER_DIR="${xcode}/Contents/Developer" xcodebuild -version
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Constrain Gradle memory for the hosted runner
+        run: |
+          gradle_user_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
+          mkdir -p "${gradle_user_home}"
+          {
+            echo "org.gradle.jvmargs=-Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC"
+            echo "kotlin.daemon.jvmargs=${KOTLIN_DAEMON_JVMARGS}"
+            echo "kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}"
+            echo "org.gradle.parallel=false"
+            echo "org.gradle.workers.max=1"
+            echo "kotlin.native.disableCompilerDaemon=true"
+            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase"
+          } >> "${gradle_user_home}/gradle.properties"
+          echo "sdk.dir=${ANDROID_HOME:-${ANDROID_SDK_ROOT}}" > local.properties
+
+      - name: Prepare iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+
+      - name: Build unsigned IPA
+        run: ./scripts/build-ios-ipa.sh "${{ inputs.tag }}"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          shopt -s nullglob
+          ipas=(build/ios-ipa/*.ipa)
+          if (( ${#ipas[@]} == 0 )); then
+            echo "No IPA was built." >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${ipas[@]}"
+          else
+            args=(--repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --title "Nuvio AirPlay ${TAG}" --generate-notes)
+            if [[ "${PRERELEASE}" == "true" ]]; then args+=(--prerelease); fi
+            gh release create "${TAG}" "${args[@]}" "${ipas[@]}"
+          fi

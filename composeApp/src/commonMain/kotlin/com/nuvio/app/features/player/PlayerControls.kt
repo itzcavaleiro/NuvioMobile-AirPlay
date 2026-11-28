@@ -39,8 +39,6 @@ import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Lock
@@ -715,7 +713,7 @@ private fun PlayerHeader(
                                 LegacyTopButton.CAST -> {
                                     if (onCastClick != null) {
                                         PlayerHeaderIconButton(
-                                            icon = if (isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                            icon = castButtonIcon(isCasting),
                                             contentDescription = stringResource(Res.string.player_cast),
                                             buttonSize = metrics.headerIconSize + 16.dp,
                                             iconSize = metrics.headerIconSize,

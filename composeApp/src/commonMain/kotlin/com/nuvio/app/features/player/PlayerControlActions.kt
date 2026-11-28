@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Toc
+import androidx.compose.material.icons.rounded.Airplay
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Tune
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nuvio.app.isIos
 import com.nuvio.app.core.ui.AppIconResource
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.appIconPainter
@@ -137,7 +139,7 @@ internal fun PlayerToolbar(
             onCastClick?.let {
                 PlayerAction(
                     description = stringResource(Res.string.player_cast),
-                    icon = if (isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                    icon = castButtonIcon(isCasting),
                     onClick = it,
                 )
             }
@@ -524,3 +526,10 @@ internal data class PlayerControlAction(
     val popup: (@Composable () -> Unit)? = null,
     val tint: Color = Color.White,
 )
+
+/** The cast button is AirPlay on iOS and Google Cast elsewhere. */
+internal fun castButtonIcon(isCasting: Boolean): ImageVector = when {
+    isIos -> Icons.Rounded.Airplay
+    isCasting -> Icons.Rounded.CastConnected
+    else -> Icons.Rounded.Cast
+}

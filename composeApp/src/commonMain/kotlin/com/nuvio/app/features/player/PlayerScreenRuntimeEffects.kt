@@ -546,9 +546,12 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         showSpeedPanel,
         showToolbarCustomizer,
         errorMessage,
+        playbackSnapshot.castDeviceName,
     ) {
         if (
             !controlsVisible ||
+            // Casting: the phone is the remote, so the controls stay up.
+            playbackSnapshot.castDeviceName != null ||
             isScrubbingTimeline ||
             isTouchingTimeline ||
             !playbackSnapshot.isPlaying ||
